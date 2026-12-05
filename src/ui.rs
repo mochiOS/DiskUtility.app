@@ -1,4 +1,5 @@
-use crate::model::{self, Id, Kind, Model};
+use crate::model::{self, Id, InventoryIssue, Kind, Model, Node};
+use appcore::localization::Language;
 use appcore::prelude::*;
 use appcore::viewkit::event::{EventContext, EventResult, ViewEvent};
 use appcore::viewkit::view::{Constraints, MeasureContext, PaintContext};
@@ -20,6 +21,7 @@ enum Action {
     Erase,
 }
 struct Core {
+    language: Language,
     model: RefCell<Model>,
     receiver: RefCell<Option<Receiver<appcore::Result<appcore::storage::Snapshot>>>>,
     pending: Rc<Cell<Option<Action>>>,
@@ -29,6 +31,48 @@ struct Core {
     detail_scroll: ScrollState,
 }
 impl Core {
+    fn text<'a>(&self, english: &'a str, japanese: &'a str) -> &'a str {
+        self.language.text(english, japanese)
+    }
+
+    fn kind_label(&self, kind: Kind) -> &'static str {
+        match kind {
+            Kind::Disk => self.text("Disk", "ディスク"),
+            Kind::Partition => self.text("Partition", "パーティション"),
+            Kind::Volume => self.text("Volume", "ボリューム"),
+            Kind::Unallocated => self.text("Outside partitions", "パーティション外"),
+        }
+    }
+
+    fn node_name<'a>(&self, node: &'a Node) -> &'a str {
+        if node.kind == Kind::Unallocated && self.language == Language::Japanese {
+            self.kind_label(Kind::Unallocated)
+        } else {
+            &node.name
+        }
+    }
+
+    fn issue_text(&self, issue: InventoryIssue) -> &'static str {
+        match issue {
+            InventoryIssue::Unavailable => self.text(
+                "Disk information is currently unavailable. Try Refresh again.",
+                "ディスク情報を取得できません。再読み込みしてください。",
+            ),
+            InventoryIssue::UnsupportedPlatform => self.text(
+                "Live disk inspection is available on mochiOS. Enable sample disks to preview this interface on Linux.",
+                "実際のディスクの検査はmochiOSで利用できます。Linuxで画面を確認するにはサンプルディスクを有効にしてください。",
+            ),
+            InventoryIssue::AccessDenied => self.text(
+                "Access to disk information was denied.",
+                "ディスク情報へのアクセスが拒否されました。",
+            ),
+            InventoryIssue::RefreshFailed => self.text(
+                "Disk information could not be refreshed. Try Refresh again.",
+                "ディスク情報を更新できませんでした。再読み込みしてください。",
+            ),
+        }
+    }
+
     fn interaction(&self, action: Action) -> ButtonInteractionState {
         self.buttons.borrow_mut().entry(action).or_default().clone()
     }
@@ -129,16 +173,21 @@ fn fill(b: Rect, color: Color, c: &mut PaintContext<'_>) {
         .paint(b, c);
 }
 impl DiskView {
+    pub fn window_title(&self) -> &'static str {
+        self.core.text("Disk Utility", "ディスクユーティリティ")
+    }
+
     pub fn new() -> Self {
-        let view = Self::with_model(Model::new());
+        let view = Self::with_model(Model::new(), Language::current());
         if !view.core.model.borrow().preview {
             view.core.start_refresh();
         }
         view
     }
-    fn with_model(model: Model) -> Self {
+    fn with_model(model: Model, language: Language) -> Self {
         Self {
             core: Rc::new(Core {
+                language,
                 model: RefCell::new(model),
                 receiver: RefCell::new(None),
                 pending: Rc::new(Cell::new(None)),
@@ -154,20 +203,20 @@ impl DiskView {
         let mut actions =
             ActionToolbar::new(self.core.toolbar.clone()).context_key(m.selected.unwrap_or(0));
         if !compact_detail {
-            actions = actions.title("Disk Utility");
+            actions = actions.title(self.window_title());
         }
         if compact_detail {
             actions = actions.leading(
                 Action::Back,
                 self.core
-                    .button("Disks", Action::Back)
+                    .button(self.core.text("Disks", "ディスク一覧"), Action::Back)
                     .leading_symbol(SymbolName::ChevronLeft),
             );
         }
         actions = actions.trailing(
             Action::Refresh,
             self.core
-                .button("Refresh", Action::Refresh)
+                .button(self.core.text("Refresh", "再読み込み"), Action::Refresh)
                 .leading_symbol(SymbolName::Refresh)
                 .enabled(!m.loading),
         );
@@ -177,9 +226,9 @@ impl DiskView {
             .and_then(|id| m.node(id))
             .is_some_and(|n| n.mount.is_some());
         for (action, label) in [
-            (Action::Mount, if mounted { "Unmount" } else { "Mount" }),
-            (Action::Partition, "Partition"),
-            (Action::Erase, "Erase"),
+            (Action::Mount, if mounted { self.core.text("Unmount", "マウント解除") } else { self.core.text("Mount", "マウント") }),
+            (Action::Partition, self.core.text("Partition", "パーティション")),
+            (Action::Erase, self.core.text("Erase", "消去")),
         ] {
             actions = actions.trailing(action, self.core.button(label, action).enabled(false));
         }
@@ -189,6 +238,7 @@ impl DiskView {
     fn content(&self, width: f32, theme: &Theme) -> VStack {
         let m = self.core.model.borrow();
         let compact_detail = width < COMPACT_WIDTH && m.detail_open;
+        let error = m.error.map(|issue| self.core.issue_text(issue));
         let body: Box<dyn View> = if m.nodes.is_empty() {
             Box::new(
                 Surface::pane().content(ContentArea::pane(
@@ -197,19 +247,19 @@ impl DiskView {
                         .gap(StackGap::Medium)
                         .child(Text::styled(
                             if m.loading {
-                                "Loading disks…"
+                                self.core.text("Loading disks…", "ディスクを読み込み中…")
                             } else if m.error.is_some() {
-                                "Disk information unavailable"
+                                self.core.text("Disk information unavailable", "ディスク情報を取得できません")
                             } else {
-                                "No disks found"
+                                self.core.text("No disks found", "ディスクが見つかりません")
                             },
                             TextRole::TitleSmall,
                         ))
                         .child(
-                            Text::body(m.error.as_deref().unwrap_or(if m.loading {
-                                "Reading disk and mounted-volume information."
+                            Text::body(error.unwrap_or(if m.loading {
+                                self.core.text("Reading disk and mounted-volume information.", "ディスクとマウント済みボリュームの情報を読み込んでいます。")
                             } else {
-                                "No storage devices or mounted volumes were reported."
+                                self.core.text("No storage devices or mounted volumes were reported.", "ストレージ機器やマウント済みボリュームが見つかりませんでした。")
                             }))
                             .color(theme.colors.text_secondary),
                         ),
@@ -233,23 +283,23 @@ impl DiskView {
             )
         };
         let status = if m.preview {
-            "Preview · Sample disks. Disk changes are disabled."
+            self.core.text("Preview · Sample disks. Disk changes are disabled.", "プレビュー · サンプルディスクです。変更操作は無効です。")
         } else if m.loading {
             if m.nodes.is_empty() {
-                "Reading disk information…"
+                self.core.text("Reading disk information…", "ディスク情報を読み込み中…")
             } else {
-                "Refreshing… Displayed information may be out of date."
+                self.core.text("Refreshing… Displayed information may be out of date.", "更新中… 表示は更新前の情報です。")
             }
-        } else if m.error.is_some() {
+        } else if let Some(error) = error {
             if m.nodes.is_empty() {
-                m.error.as_deref().unwrap()
+                error
             } else {
-                "Refresh failed. Displayed information is out of date; try Refresh again."
+                self.core.text("Refresh failed. Displayed information is out of date; try Refresh again.", "更新できませんでした。表示は更新前の情報です。再読み込みしてください。")
             }
         } else if m.partial {
-            "Some disk details are unavailable. Available disk and mounted-volume information is shown."
+            self.core.text("Some disk details are unavailable. Available disk and mounted-volume information is shown.", "一部のディスク情報を取得できなかったため、確認できたディスクとボリュームの情報を表示しています。")
         } else {
-            "Read-only disk inspection."
+            self.core.text("Read-only disk inspection.", "ディスク情報の参照専用です。")
         };
         VStack::new()
             .alignment(StackAlignment::Stretch)
@@ -314,6 +364,7 @@ impl Tree {
             .gap(StackGap::ExtraSmall);
         for (id, depth) in m.visible() {
             let n = m.node(id).unwrap();
+            let name = self.0.node_name(n);
             let children = m.children(id).next().is_some();
             let mut row = HStack::new()
                 .alignment(StackAlignment::Center)
@@ -328,15 +379,12 @@ impl Tree {
                         } else {
                             SymbolName::ChevronRight
                         })
-                        .accessibility_label(format!(
-                            "{} {}",
-                            if m.expanded.contains(&id) {
-                                "Collapse"
-                            } else {
-                                "Expand"
-                            },
-                            n.name
-                        ))
+                        .accessibility_label(match (self.0.language, m.expanded.contains(&id)) {
+                            (Language::English, true) => format!("Collapse {name}"),
+                            (Language::English, false) => format!("Expand {name}"),
+                            (Language::Japanese, true) => format!("{name}を折りたたむ"),
+                            (Language::Japanese, false) => format!("{name}を展開"),
+                        })
                         .frame(disclosure_width, disclosure_width),
                 );
             } else {
@@ -349,7 +397,7 @@ impl Tree {
             }
             let pending = self.0.pending.clone();
             let mut selection =
-                SidebarItem::with_interaction(self.0.interaction(Action::Select(id)), &n.name)
+                SidebarItem::with_interaction(self.0.interaction(Action::Select(id)), name)
                     .reserve_symbol_space()
                     .selected(m.selected == Some(id))
                     .on_select(move || pending.set(Some(Action::Select(id))));
@@ -396,16 +444,16 @@ impl Detail {
             .alignment(StackAlignment::Stretch)
             .gap(StackGap::Medium);
         let Some(n) = m.selected.and_then(|id| m.node(id)) else {
-            return ContentArea::pane(stack.child(Text::label("Select a disk or volume")));
+            return ContentArea::pane(stack.child(Text::label(self.0.text("Select a disk or volume", "ディスクまたはボリュームを選択"))));
         };
         stack = stack
-            .child(Text::styled(&n.name, TextRole::TitleMedium))
+            .child(Text::styled(self.0.node_name(n), TextRole::TitleMedium))
             .child(
-                Text::caption(format!("{} · {}", n.kind.label(), model::bytes(n.bytes)))
+                Text::caption(format!("{} · {}", self.0.kind_label(n.kind), model::bytes(n.bytes)))
                     .color(theme.colors.text_secondary),
             );
         if n.kind == Kind::Disk {
-            stack = stack.child(Text::label("Partition layout")).child(
+            stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
                 PartitionMap {
                     core: self.0.clone(),
                     disk: n.id,
@@ -417,7 +465,7 @@ impl Detail {
             for part in m.children(n.id) {
                 partitions = partitions.row(
                     self.0
-                        .row(&part.name, part.id)
+                        .row(self.0.node_name(part), part.id)
                         .trailing(model::bytes(part.bytes))
                         .layout()
                         .height(theme.layout.settings_row_height)
@@ -428,24 +476,24 @@ impl Detail {
             stack = stack
                 .child(Divider::new())
                 .child(info(
-                    "Connection",
+                    self.0.text("Connection", "接続"),
                     match n.removable {
-                        Some(true) => "Removable",
-                        Some(false) => "Internal",
-                        None => "Unknown",
+                        Some(true) => self.0.text("Removable", "取り外し可能"),
+                        Some(false) => self.0.text("Internal", "内蔵"),
+                        None => self.0.text("Unknown", "不明"),
                     },
                 ))
                 .child(info(
-                    "Partition map",
+                    self.0.text("Partition map", "パーティション方式"),
                     if m.preview {
-                        "GPT (sample)"
+                        self.0.text("GPT (sample)", "GPT（サンプル）")
                     } else {
-                        n.format.as_deref().unwrap_or("Unknown")
+                        n.format.as_deref().unwrap_or(self.0.text("Unknown", "不明"))
                     },
                 ));
         }
         if n.kind == Kind::Volume {
-            stack = stack.child(Text::label("Storage usage"));
+            stack = stack.child(Text::label(self.0.text("Storage usage", "ストレージの使用状況")));
             if let (Some(used), Some(free)) = (n.used, n.free()) {
                 stack = stack
                     .child(
@@ -454,46 +502,46 @@ impl Detail {
                         } else {
                             used as f32 / n.bytes as f32
                         })
-                        .accessibility_label("Storage usage"),
+                        .accessibility_label(self.0.text("Storage usage", "ストレージの使用状況")),
                     )
-                    .child(info("Used", model::bytes(used)))
-                    .child(info("Available", model::bytes(free)));
+                    .child(info(self.0.text("Used", "使用済み"), model::bytes(used)))
+                    .child(info(self.0.text("Available", "空き容量"), model::bytes(free)));
             } else {
-                stack = stack.child(Text::body("Usage unavailable"));
+                stack = stack.child(Text::body(self.0.text("Usage unavailable", "使用状況を取得できません")));
             }
             stack = stack
                 .child(Divider::new())
                 .child(info(
-                    "File system",
-                    n.format.as_deref().unwrap_or("Unknown"),
+                    self.0.text("File system", "ファイルシステム"),
+                    n.format.as_deref().unwrap_or(self.0.text("Unknown", "不明")),
                 ))
                 .child(info(
-                    "Mount point",
-                    n.mount.as_deref().unwrap_or("Not mounted"),
+                    self.0.text("Mount point", "マウント先"),
+                    n.mount.as_deref().unwrap_or(self.0.text("Not mounted", "マウントされていません")),
                 ));
         }
         if n.kind == Kind::Unallocated {
-            stack = stack.child(Text::body("This space is outside the disk's partitions. It may include partition-table metadata."));
+            stack = stack.child(Text::body(self.0.text("This space is outside the disk's partitions. It may include partition-table metadata.", "パーティション外の領域です。パーティションテーブルの管理情報を含む場合があります。")));
         }
         if n.kind == Kind::Partition {
             let volume = m.children(n.id).find(|node| node.kind == Kind::Volume);
             stack = stack
                 .child(info(
-                    "File system",
+                    self.0.text("File system", "ファイルシステム"),
                     volume
                         .and_then(|node| node.format.as_deref())
-                        .unwrap_or("Unknown"),
+                        .unwrap_or(self.0.text("Unknown", "不明")),
                 ))
                 .child(info(
-                    "Mount point",
+                    self.0.text("Mount point", "マウント先"),
                     volume
                         .and_then(|node| node.mount.as_deref())
-                        .unwrap_or(if m.preview { "Not mounted" } else { "Unknown" }),
+                        .unwrap_or(if m.preview { self.0.text("Not mounted", "マウントされていません") } else { self.0.text("Unknown", "不明") }),
                 ))
-                .child(Text::label("Volumes"));
+                .child(Text::label(self.0.text("Volumes", "ボリューム")));
             if volume.is_none() {
                 stack = stack.child(Text::body(
-                    "Mount and file system information is unavailable.",
+                    self.0.text("Mount and file system information is unavailable.", "マウント先とファイルシステムの情報を取得できません。"),
                 ));
             }
             let mut volumes = List::new();
@@ -511,51 +559,54 @@ impl Detail {
         }
         stack = stack.child(info(
             if n.capacity_from_partition_map {
-                "GPT capacity"
+                self.0.text("GPT capacity", "GPT上の容量")
             } else {
-                "Capacity"
+                self.0.text("Capacity", "容量")
             },
             model::bytes(n.bytes),
         ));
         if n.capacity_from_partition_map {
             stack = stack.child(
                 Text::caption(
-                    "Capacity reported by the partition table; hardware capacity is unavailable.",
+                    self.0.text("Capacity reported by the partition table; hardware capacity is unavailable.", "パーティションテーブルに記載された容量です。機器そのものの容量を取得できません。"),
                 )
                 .color(theme.colors.text_secondary),
             );
         }
         if n.kind != Kind::Unallocated {
             stack = stack.child(info(
-                "Access",
+                self.0.text("Access", "アクセス"),
                 match n.read_only {
-                    Some(true) => "Read-only",
+                    Some(true) => self.0.text("Read-only", "読み取り専用"),
                     Some(false) => {
                         if m.preview {
-                            "Read/write (sample)"
+                            self.0.text("Read/write (sample)", "読み書き可能（サンプル）")
                         } else {
-                            "Read/write"
+                            self.0.text("Read/write", "読み書き可能")
                         }
                     }
-                    None => "Unknown",
+                    None => self.0.text("Unknown", "不明"),
                 },
             ));
         }
         if let Some(start) = n.start_sector {
-            stack = stack.child(info("First sector", start.to_string()));
+            stack = stack.child(info(self.0.text("First sector", "開始セクター"), start.to_string()));
         }
         if let Some(sector_bytes) = n.sector_bytes {
-            stack = stack.child(info("Sector size", format!("{sector_bytes} bytes")));
+            stack = stack.child(info(self.0.text("Sector size", "セクターサイズ"), match self.0.language {
+                    Language::English => format!("{sector_bytes} bytes"),
+                    Language::Japanese => format!("{sector_bytes}バイト"),
+                }));
         }
         if let Some(disk) = m.disk_for(n.id).filter(|d| d.id != n.id) {
-            stack = stack.child(info("Disk", &disk.name));
+            stack = stack.child(info(self.0.text("Disk", "ディスク"), &disk.name));
         }
         stack = stack
             .child(Divider::new())
-            .child(Text::label("Disk management"))
+            .child(Text::label(self.0.text("Disk management", "ディスク管理")))
             .child(
                 Text::caption(
-                    "Mounting, erasing and partition editing are not available in this version.",
+                    self.0.text("Mounting, erasing and partition editing are not available in this version.", "このバージョンでは、マウント、消去、パーティション編集は利用できません。"),
                 )
                 .color(theme.colors.text_secondary),
             );
@@ -634,9 +685,37 @@ mod tests {
         (list, nodes)
     }
     #[test]
+    fn localized_disk_inspection_keeps_device_names_and_action_availability() {
+        use appcore::viewkit::draw_command::DrawCommand;
+        for (language, title, refresh, erase, layout) in [
+            (Language::English, "Disk Utility", "Refresh", "Erase", "Partition layout"),
+            (Language::Japanese, "ディスクユーティリティ", "再読み込み", "消去", "パーティション構成"),
+        ] {
+            let view = DiskView::with_model(Model::sample(), language);
+            assert_eq!(view.window_title(), title);
+            assert!(view.core.model.borrow_mut().select(1));
+            for theme in [&Theme::LIGHT, &Theme::DARK] {
+                for width in [480.0, 960.0] {
+                    let (list, nodes) = paint(&view, width, theme);
+                    for label in ["Preview SSD", layout] {
+                        assert!(list.commands().iter().any(|draw| matches!(draw,
+                            DrawCommand::DrawText { command } if command.text == label
+                        )), "{language:?} {width}: missing label {label}");
+                    }
+                    assert!(nodes.iter().any(|node| node.label.as_deref() == Some(refresh) && node.enabled));
+                    if width >= COMPACT_WIDTH {
+                        assert!(nodes.iter().any(|node| node.label.as_deref() == Some(erase) && !node.enabled));
+                    }
+                }
+            }
+            assert_eq!(view.core.model.borrow().selected, Some(1));
+        }
+    }
+
+    #[test]
     fn native_toolbar_and_panes_stay_reachable_in_both_layouts_and_themes() {
         use appcore::viewkit::draw_command::DrawCommand;
-        let view = DiskView::with_model(Model::sample());
+        let view = DiskView::with_model(Model::sample(), Language::English);
         for theme in [Theme::LIGHT, Theme::DARK] {
             for width in [320.0, 699.0, 700.0, 960.0, 1600.0] {
                 for open in [false, true] {
@@ -681,7 +760,7 @@ mod tests {
     #[test]
     fn compact_back_button_preserves_the_selected_volume() {
         use appcore::viewkit::platform::PointerButton;
-        let view = DiskView::with_model(Model::sample());
+        let view = DiskView::with_model(Model::sample(), Language::English);
         view.core.model.borrow_mut().select(41);
         let b = rect(0.0, 0.0, 360.0, 480.0);
         let theme = Theme::LIGHT;
@@ -728,7 +807,7 @@ mod tests {
         m.preview = false;
         m.refresh();
         assert!(m.nodes.is_empty());
-        let view = DiskView::with_model(m);
+        let view = DiskView::with_model(m, Language::English);
         let mut list = DisplayList::new();
         let theme = Theme::DARK;
         let mut measurer = TextMeasurer::new();
@@ -740,7 +819,7 @@ mod tests {
     }
     #[test]
     fn preview_paints_all_node_kinds_at_both_widths() {
-        let view = DiskView::with_model(Model::sample());
+        let view = DiskView::with_model(Model::sample(), Language::English);
         let theme = Theme::LIGHT;
         for width in [320.0, 960.0] {
             for id in [1, 10, 11, 41, 50, 111] {
@@ -759,7 +838,7 @@ mod tests {
     #[test]
     fn native_sidebar_selection_survives_reconstruction_between_press_and_release() {
         use appcore::viewkit::platform::PointerButton;
-        let view = DiskView::with_model(Model::sample());
+        let view = DiskView::with_model(Model::sample(), Language::English);
         let theme = Theme::LIGHT;
         view.core.model.borrow_mut().toggle(40);
         let name = view.core.model.borrow().node(41).unwrap().name.clone();
@@ -803,7 +882,7 @@ mod tests {
 
     #[test]
     fn storage_mutations_remain_disabled_and_refresh_does_not_reenable_them() {
-        let view = DiskView::with_model(Model::sample());
+        let view = DiskView::with_model(Model::sample(), Language::English);
         for selected in [1, 41] {
             view.core.model.borrow_mut().select(selected);
             for refresh in [false, true] {

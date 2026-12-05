@@ -12,7 +12,7 @@ impl App for DiskUtilityApp {
         }
     }
     fn window(&self) -> WindowOptions {
-        WindowOptions::new("Disk Utility")
+        WindowOptions::new(self.view.window_title())
             .size(960.0, 640.0)
             .resizable(true)
     }

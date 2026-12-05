@@ -9,15 +9,12 @@ pub enum Kind {
     Volume,
     Unallocated,
 }
-impl Kind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Disk => "Disk",
-            Self::Partition => "Partition",
-            Self::Volume => "Volume",
-            Self::Unallocated => "Outside partitions",
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InventoryIssue {
+    Unavailable,
+    UnsupportedPlatform,
+    AccessDenied,
+    RefreshFailed,
 }
 #[derive(Clone, Debug)]
 pub struct Node {
@@ -47,7 +44,7 @@ pub struct Model {
     pub preview: bool,
     pub detail_open: bool,
     pub loading: bool,
-    pub error: Option<String>,
+    pub error: Option<InventoryIssue>,
     pub partial: bool,
 }
 impl Model {
@@ -116,15 +113,15 @@ impl Model {
         self.loading = false;
         self.partial = snapshot.physical_inventory_unavailable;
         self.error = (self.partial && self.nodes.is_empty())
-            .then(|| "Disk information is currently unavailable. Try Refresh again.".into());
+            .then_some(InventoryIssue::Unavailable);
     }
     pub fn load_failed(&mut self, error: appcore::Error) {
         self.loading = false;
         self.error = Some(match error {
-            appcore::Error::UnsupportedPlatform => "Live disk inspection is available on mochiOS. Enable sample disks to preview this interface on Linux.",
-            appcore::Error::System(13) => "Access to disk information was denied.",
-            _ => "Disk information could not be refreshed. Try Refresh again.",
-        }.into());
+            appcore::Error::UnsupportedPlatform => InventoryIssue::UnsupportedPlatform,
+            appcore::Error::System(13) => InventoryIssue::AccessDenied,
+            _ => InventoryIssue::RefreshFailed,
+        });
     }
     pub fn node(&self, id: Id) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
@@ -445,7 +442,7 @@ mod tests {
         m.load_failed(appcore::Error::System(13));
         assert_eq!(m.nodes.len(), count);
         assert_eq!(m.selected, Some(41));
-        assert!(m.error.as_deref().unwrap().contains("denied"));
+        assert_eq!(m.error, Some(InventoryIssue::AccessDenied));
         assert!(!m.loading);
         let mut update = snapshot();
         update.entries.retain(|n| n.id != 41);
