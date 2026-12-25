@@ -1,3 +1,5 @@
+use appcore::viewkit::theme::component_metrics::storage as ui_size;
+use appcore::viewkit::theme::SpacingTokens as UiSpacing;
 use crate::model::{self, Id, InventoryIssue, Kind, Model, Node};
 use appcore::localization::Language;
 use appcore::prelude::*;
@@ -268,7 +270,7 @@ impl DiskView {
             Box::new(
                 NavigationSplitView::new(self.core.tree(), self.core.detail())
                     .adaptive_sidebar(theme)
-                    .minimum_detail_width(420.0)
+                    .minimum_detail_width(ui_size::DETAIL_MIN)
                     .shows_divider(false),
             )
         } else if compact_detail {
@@ -629,7 +631,7 @@ struct PartitionMap {
 }
 impl View for PartitionMap {
     fn measure(&self, c: Constraints, _: &mut MeasureContext<'_>) -> Size {
-        c.constrain(Size::new(c.maximum.width, 48.0))
+        c.constrain(Size::new(c.maximum.width, ui_size::BAR_ROW))
     }
     fn paint(&self, b: Rect, c: &mut PaintContext<'_>) {
         let m = self.core.model.borrow();
@@ -646,10 +648,10 @@ impl View for PartitionMap {
             } else {
                 c.theme.colors.accent
             };
-            fill(rect(x, b.origin.y + 8.0, width, 24.0), color, c);
+            fill(rect(x, b.origin.y + UiSpacing::DEFAULT.small, width, ui_size::BAR_HEIGHT), color, c);
             if x > b.origin.x && width > 1.0 {
                 fill(
-                    rect(x, b.origin.y + 8.0, 1.0, 24.0),
+                    rect(x, b.origin.y + UiSpacing::DEFAULT.small, 1.0, ui_size::BAR_HEIGHT),
                     c.theme.colors.background,
                     c,
                 );
