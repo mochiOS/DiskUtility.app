@@ -13,7 +13,7 @@ impl App for DiskUtilityApp {
     }
     fn window(&self) -> WindowOptions {
         WindowOptions::new(self.view.window_title())
-            .size(960.0, 640.0)
+            .size_profile(appcore::viewkit::app::WindowProfile::SplitTable)
             .resizable(true)
     }
     fn body(&self, _: &ViewContext) -> Self::Body {
