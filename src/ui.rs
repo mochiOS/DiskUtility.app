@@ -163,7 +163,6 @@ impl Core {
 pub struct DiskView {
     core: Rc<Core>,
 }
-const COMPACT_WIDTH: f32 = 700.0;
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(x, y, w.max(0.0), h.max(0.0))
 }
@@ -237,7 +236,7 @@ impl DiskView {
 
     fn content(&self, width: f32, theme: &Theme) -> VStack {
         let m = self.core.model.borrow();
-        let compact_detail = width < COMPACT_WIDTH && m.detail_open;
+        let compact_detail = width < theme.layout.content_max_width && m.detail_open;
         let error = m.error.map(|issue| self.core.issue_text(issue));
         let body: Box<dyn View> = if m.nodes.is_empty() {
             Box::new(
@@ -265,10 +264,10 @@ impl DiskView {
                         ),
                 )),
             )
-        } else if width >= COMPACT_WIDTH {
+        } else if width >= theme.layout.content_max_width {
             Box::new(
                 NavigationSplitView::new(self.core.tree(), self.core.detail())
-                    .flexible_sidebar(200.0, theme.layout.navigation_sidebar_width, 280.0)
+                    .adaptive_sidebar(theme)
                     .minimum_detail_width(420.0)
                     .shows_divider(false),
             )
@@ -331,7 +330,7 @@ impl View for DiskView {
             .paint(b, c);
     }
     fn handle_event(&self, b: Rect, e: &ViewEvent, c: &mut EventContext<'_>) -> EventResult {
-        if b.size.width < COMPACT_WIDTH
+        if b.size.width < c.theme().layout.content_max_width
             && self.core.model.borrow().detail_open
             && matches!(
                 e,
@@ -459,7 +458,7 @@ impl Detail {
                     disk: n.id,
                 }
                 .layout()
-                .height(48.0),
+                .height(theme.layout.settings_row_height),
             );
             let mut partitions = List::new();
             for part in m.children(n.id) {
@@ -703,7 +702,7 @@ mod tests {
                         )), "{language:?} {width}: missing label {label}");
                     }
                     assert!(nodes.iter().any(|node| node.label.as_deref() == Some(refresh) && node.enabled));
-                    if width >= COMPACT_WIDTH {
+                    if width >= theme.layout.content_max_width {
                         assert!(nodes.iter().any(|node| node.label.as_deref() == Some(erase) && !node.enabled));
                     }
                 }
@@ -734,7 +733,7 @@ mod tests {
                     );
                     assert_eq!(
                         nodes.iter().any(|n| n.label.as_deref() == Some("Disks")),
-                        width < COMPACT_WIDTH && open
+                        width < theme.layout.content_max_width && open
                     );
                     for node in nodes.iter().filter(|n| n.role == AccessibilityRole::Button) {
                         assert!(node.bounds.origin.x >= 0.0);
@@ -746,7 +745,7 @@ mod tests {
                             );
                         }
                     }
-                    if width >= COMPACT_WIDTH {
+                    if width >= theme.layout.content_max_width {
                         assert!(list.commands().iter().any(|cmd| matches!(cmd,
                             DrawCommand::PushRoundedCornersClip { rect, radii }
                                 if rect.origin.x > 0.0 && rect.origin.y == toolbar.size.height
