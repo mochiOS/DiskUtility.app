@@ -269,7 +269,11 @@ impl DiskView {
         } else if width >= theme.layout.content_max_width {
             Box::new(
                 NavigationSplitView::new(self.core.tree(), self.core.detail())
-                    .adaptive_sidebar(theme)
+                    .flexible_sidebar(
+                        theme.layout.navigation_sidebar_width,
+                        theme.layout.navigation_sidebar_width + theme.controls.small_height * 2.0,
+                        theme.layout.navigation_sidebar_width + theme.controls.small_height * 4.0,
+                    )
                     .minimum_detail_width(ui_size::DETAIL_MIN)
                     .shows_divider(false),
             )
