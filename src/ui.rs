@@ -458,26 +458,33 @@ impl Detail {
                     .color(theme.colors.text_secondary),
             );
         if n.kind == Kind::Disk {
-            stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
-                PartitionMap {
-                    core: self.0.clone(),
-                    disk: n.id,
-                }
-                .layout()
-                .height(theme.layout.settings_row_height),
-            );
-            let mut partitions = List::new();
-            for part in m.children(n.id) {
-                partitions = partitions.row(
-                    self.0
-                        .row(self.0.node_name(part), part.id)
-                        .trailing(model::bytes(part.bytes))
-                        .layout()
-                        .height(theme.layout.settings_row_height)
-                        .flex_shrink(0.0),
+            if m.children(n.id).next().is_none() {
+                stack = stack.child(Text::body(self.0.text(
+                    "Partition information is unavailable. Free space cannot be determined.",
+                    "パーティション情報を取得できないため、空き容量は不明です。",
+                )));
+            } else {
+                stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
+                    PartitionMap {
+                        core: self.0.clone(),
+                        disk: n.id,
+                    }
+                    .layout()
+                    .height(theme.layout.settings_row_height),
                 );
+                let mut partitions = List::new();
+                for part in m.children(n.id) {
+                    partitions = partitions.row(
+                        self.0
+                            .row(self.0.node_name(part), part.id)
+                            .trailing(model::bytes(part.bytes))
+                            .layout()
+                            .height(theme.layout.settings_row_height)
+                            .flex_shrink(0.0),
+                    );
+                }
+                stack = stack.child(partitions);
             }
-            stack = stack.child(partitions);
             stack = stack
                 .child(Divider::new())
                 .child(info(
