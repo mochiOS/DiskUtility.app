@@ -636,8 +636,8 @@ impl Detail {
                     "書き込みが中断された可能性があります。大切なファイルを退避し、別の環境でこの領域を検査してください。",
                 )),
                 Some(Errors) => Some(self.0.text(
-                    "The filesystem recorded errors. Back up important files before offline repair.",
-                    "ファイルシステムにエラーが記録されています。大切なファイルを退避してから、別の環境で修復してください。",
+                    "Filesystem errors were detected. Back up important files before offline repair.",
+                    "ファイルシステムのエラーを検出しました。大切なファイルを退避してから、別の環境で修復してください。",
                 )),
                 Some(Recovery) => Some(self.0.text(
                     "Filesystem recovery is pending. Check the volume offline before writing.",
