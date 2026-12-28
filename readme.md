@@ -15,7 +15,12 @@ is shown only when actual usage is available.
 
 ## mochiOS
 
-The app obtains `appcore::storage::inventory()` on a worker thread. It requests
+The app obtains `appcore::storage::inventory_observation()` on a worker thread.
+For each read-only volume it queries the reason against that same generation.
+The first scan selects Data when its root mount is read-only. The volume inspector
+shows the reason and available next steps above usage. A policy-protected volume
+does not trigger repair advice. A missing reason, a pending refresh and a failed
+refresh are distinct states. Disk Utility cannot repair a mounted volume. It requests
 `fs.read.all` to open a read-only namespace-root Handle through POSIX, and queries
 filesystem.service through that retained Handle. It never receives raw disk or
 write authority. The provider rejects ordinary IPC, non-root objects, CONTROL,

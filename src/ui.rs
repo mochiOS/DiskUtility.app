@@ -470,6 +470,59 @@ fn info(label: &str, value: impl Into<String>) -> SettingsRow {
     settings_value(label, "", value).compact()
 }
 impl Detail {
+    fn access_row(&self, n: &Node, preview: bool) -> SettingsRow {
+        info(self.0.text("Access", "アクセス"), match n.read_only {
+            Some(true) => self.0.text("Read-only", "読み取り専用"),
+            Some(false) if preview => self.0.text("Read/write (sample)", "読み書き可能（サンプル）"),
+            Some(false) => self.0.text("Read/write", "読み書き可能"),
+            None => self.0.text("Unknown", "不明"),
+        })
+    }
+
+    fn read_only_guidance(&self, reason: Option<ReadOnlyReason>) -> (&'static str, Option<&'static str>) {
+        use ReadOnlyReason::*;
+        let title = self.0.text("Read-only", "読み取り専用");
+        match reason {
+            Some(Policy) => (title, None),
+            Some(Unclean) => (
+                self.0.text("Read-only · Check required", "読み取り専用 · 検査が必要です"),
+                Some(self.0.text(
+                    "Writes may have been interrupted. Copy important files to another drive, then check this volume from another system.",
+                    "書き込みが中断された可能性があります。大切なファイルを別のドライブにコピーしてから、別の環境でこの領域を検査してください。",
+                )),
+            ),
+            Some(Errors) => (
+                self.0.text("Read-only · File system errors", "読み取り専用 · ファイルシステムにエラーがあります"),
+                Some(self.0.text(
+                    "Copy important files to another drive before repairing this volume from another system.",
+                    "読み出せるファイルを別のドライブにコピーしてから、別の環境でこの領域を修復してください。",
+                )),
+            ),
+            Some(Recovery) => (
+                self.0.text("Read-only · Recovery pending", "読み取り専用 · 復旧が完了していません"),
+                Some(self.0.text(
+                    "Copy important files to another drive, then check this volume from another system.",
+                    "大切なファイルを別のドライブにコピーしてから、別の環境でこの領域を検査してください。",
+                )),
+            ),
+            Some(Unsupported) => (title, Some(self.0.text(
+                "This file system uses features or states that mochiOS cannot safely modify.",
+                "このファイルシステムの機能または状態には、mochiOSから安全に書き込めません。",
+            ))),
+            Some(SyncUnavailable) => (
+                self.0.text("Read-only · Storage I/O failure", "読み取り専用 · ディスクの読み書きに失敗しました"),
+                Some(self.0.text(
+                    "Save any unfinished work to another drive. Then check this drive and its connection.",
+                    "作業中のファイルは別のドライブに保存し、このドライブと接続を確認してください。",
+                )),
+            ),
+            None => (title, Some(self.0.text(
+                "The reason is unavailable. Refresh to check again.",
+                "読み取り専用の理由を取得できませんでした。再読み込みで再確認できます。",
+            ))),
+        }
+    }
+
     fn content(&self, theme: &Theme) -> ContentArea<VStack> {
         let m = self.0.model.borrow();
         let mut stack = VStack::new()
@@ -484,6 +537,31 @@ impl Detail {
                 Text::caption(format!("{} · {}", self.0.kind_label(n.kind), model::bytes(n.bytes)))
                     .color(theme.colors.text_secondary),
             );
+        let volume = n.kind == Kind::Volume;
+        let stale = m.loading || m.error.is_some();
+        if volume || (stale && n.kind != Kind::Unallocated) {
+            if stale {
+                let status = if m.loading {
+                    self.0.text("Checking access…", "アクセス状態を確認中…")
+                } else {
+                    self.0.text(
+                        "Access could not be checked. Refresh to see the current status.",
+                        "アクセス状態を確認できません。再読み込みしてください。",
+                    )
+                };
+                stack = stack.child(Text::label(status));
+            } else if n.read_only == Some(true) {
+                let reason = self.0.reasons.borrow().get(&n.id).copied();
+                let (title, advice) = self.read_only_guidance(reason);
+                stack = stack.child(Text::label(title));
+                if let Some(advice) = advice {
+                    stack = stack.child(Text::body(advice));
+                }
+            } else {
+                stack = stack.child(self.access_row(n, m.preview));
+            }
+            stack = stack.child(Divider::new());
+        }
         if n.kind == Kind::Disk {
             if m.children(n.id).next().is_none() {
                 stack = stack.child(Text::body(self.0.text(
@@ -596,14 +674,16 @@ impl Detail {
             }
             stack = stack.child(volumes);
         }
-        stack = stack.child(info(
-            if n.capacity_from_partition_map {
-                self.0.text("GPT capacity", "GPT上の容量")
-            } else {
-                self.0.text("Capacity", "容量")
-            },
-            model::bytes(n.bytes),
-        ));
+        if !volume || n.capacity_from_partition_map {
+            stack = stack.child(info(
+                if n.capacity_from_partition_map {
+                    self.0.text("GPT capacity", "GPT上の容量")
+                } else {
+                    self.0.text("Capacity", "容量")
+                },
+                model::bytes(n.bytes),
+            ));
+        }
         if n.capacity_from_partition_map {
             stack = stack.child(
                 Text::caption(
@@ -612,50 +692,8 @@ impl Detail {
                 .color(theme.colors.text_secondary),
             );
         }
-        if n.kind != Kind::Unallocated {
-            stack = stack.child(info(
-                self.0.text("Access", "アクセス"),
-                match n.read_only {
-                    Some(true) => self.0.text("Read-only", "読み取り専用"),
-                    Some(false) => {
-                        if m.preview {
-                            self.0.text("Read/write (sample)", "読み書き可能（サンプル）")
-                        } else {
-                            self.0.text("Read/write", "読み書き可能")
-                        }
-                    }
-                    None => self.0.text("Unknown", "不明"),
-                },
-            ));
-        }
-        if n.read_only == Some(true) && !m.loading && m.error.is_none() {
-            use ReadOnlyReason::*;
-            let message = match self.0.reasons.borrow().get(&n.id) {
-                Some(Unclean) => Some(self.0.text(
-                    "Writes may have been interrupted. Back up important files and check the volume offline.",
-                    "書き込みが中断された可能性があります。大切なファイルを退避し、別の環境でこの領域を検査してください。",
-                )),
-                Some(Errors) => Some(self.0.text(
-                    "Filesystem errors were detected. Back up important files before offline repair.",
-                    "ファイルシステムのエラーを検出しました。大切なファイルを退避してから、別の環境で修復してください。",
-                )),
-                Some(Recovery) => Some(self.0.text(
-                    "Filesystem recovery is pending. Check the volume offline before writing.",
-                    "ファイルシステムの復旧処理が残っています。書き込みを再開するには、別の環境で検査してください。",
-                )),
-                Some(Unsupported) => Some(self.0.text(
-                    "This filesystem uses features or states that mochiOS cannot safely modify.",
-                    "このファイルシステムの機能または状態には、mochiOSから安全に書き込めません。",
-                )),
-                Some(SyncUnavailable) => Some(self.0.text(
-                    "The drive could not confirm that writes are durable. Check the drive and its connection.",
-                    "機器が書き込みの完了を保証できません。ドライブと接続を確認してください。",
-                )),
-                Some(Policy) | None => None,
-            };
-            if let Some(message) = message {
-                stack = stack.child(Text::body(message));
-            }
+        if !volume && !stale && n.kind != Kind::Unallocated {
+            stack = stack.child(self.access_row(n, m.preview));
         }
         if let Some(start) = n.start_sector {
             stack = stack.child(info(self.0.text("First sector", "開始セクター"), start.to_string()));
@@ -971,6 +1009,47 @@ mod tests {
                         ));
                         assert_eq!(visible, shown, "{language:?} width={width} id={id} loading={loading}");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recovery_guidance_precedes_usage_and_never_survives_a_failed_refresh() {
+        use appcore::viewkit::draw_command::DrawCommand;
+        let mut model = Model::sample();
+        model.preview = false;
+        model.nodes.iter_mut().find(|n| n.id == 41).unwrap().read_only = Some(true);
+        assert!(model.select(41));
+        let view = DiskView::with_model(model, Language::English);
+        for theme in [&Theme::LIGHT, &Theme::DARK] {
+            for width in [480.0, 960.0] {
+                let texts = || {
+                    let (list, _) = paint(&view, width, theme);
+                    list.commands().iter().filter_map(|cmd| match cmd {
+                        DrawCommand::DrawText { command } => Some(command.text.to_string()),
+                        _ => None,
+                    }).collect::<Vec<_>>().join(" ")
+                };
+                view.core.model.borrow_mut().error = None;
+                view.core.reasons.borrow_mut().clear();
+                assert!(texts().contains("reason is unavailable"));
+                for (reason, phrase) in [
+                    (ReadOnlyReason::Errors, "File system errors"),
+                    (ReadOnlyReason::SyncUnavailable, "Storage I/O failure"),
+                    (ReadOnlyReason::Recovery, "Recovery pending"),
+                    (ReadOnlyReason::Unclean, "Check required"),
+                ] {
+                    view.core.reasons.borrow_mut().insert(41, reason);
+                    let content = texts();
+                    assert!(content.find(phrase).unwrap() < content.find("Storage usage").unwrap());
+                }
+                view.core.model.borrow_mut().error = Some(InventoryIssue::RefreshFailed);
+                for id in [1, 40, 41] {
+                    assert!(view.core.model.borrow_mut().select(id));
+                    let stale = texts();
+                    assert!(stale.contains("Access could not be checked"));
+                    assert!(!stale.contains("Check required") && !stale.contains("Read/write"));
                 }
             }
         }
