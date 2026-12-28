@@ -22,10 +22,33 @@ enum Action {
     Partition,
     Erase,
 }
+use appcore::storage::{ReadOnlyReason, Snapshot};
+
+struct Inventory {
+    snapshot: Snapshot,
+    reasons: BTreeMap<Id, ReadOnlyReason>,
+}
+
+impl Inventory {
+    fn load() -> appcore::Result<Self> {
+        let observation = appcore::storage::inventory_observation()?;
+        let mut reasons = BTreeMap::new();
+        for entry in &observation.snapshot.entries {
+            if entry.kind == appcore::storage::Kind::Volume && entry.read_only == Some(true) {
+                if let Ok(reason) = observation.read_only_reason(entry.id) {
+                    reasons.insert(entry.id, reason);
+                }
+            }
+        }
+        Ok(Self { snapshot: observation.snapshot, reasons })
+    }
+}
+
 struct Core {
     language: Language,
     model: RefCell<Model>,
-    receiver: RefCell<Option<Receiver<appcore::Result<appcore::storage::Snapshot>>>>,
+    receiver: RefCell<Option<Receiver<appcore::Result<Inventory>>>>,
+    reasons: RefCell<BTreeMap<Id, ReadOnlyReason>>,
     pending: Rc<Cell<Option<Action>>>,
     buttons: RefCell<BTreeMap<Action, ButtonInteractionState>>,
     toolbar: ActionToolbarState<Action>,
@@ -122,7 +145,7 @@ impl Core {
         match std::thread::Builder::new()
             .name("disk-inventory".into())
             .spawn(move || {
-                let _ = sender.send(appcore::storage::inventory());
+                let _ = sender.send(Inventory::load());
             }) {
             Ok(_) => *self.receiver.borrow_mut() = Some(receiver),
             Err(_) => self
@@ -141,7 +164,10 @@ impl Core {
             Some(Ok(result)) => {
                 self.receiver.borrow_mut().take();
                 match result {
-                    Ok(snapshot) => self.model.borrow_mut().apply_snapshot(snapshot),
+                    Ok(inventory) => {
+                        self.reasons.replace(inventory.reasons);
+                        self.model.borrow_mut().apply_snapshot(inventory.snapshot);
+                    }
                     Err(error) => self.model.borrow_mut().load_failed(error),
                 }
             }
@@ -191,6 +217,7 @@ impl DiskView {
                 language,
                 model: RefCell::new(model),
                 receiver: RefCell::new(None),
+                reasons: RefCell::new(BTreeMap::new()),
                 pending: Rc::new(Cell::new(None)),
                 buttons: RefCell::new(BTreeMap::new()),
                 toolbar: ActionToolbarState::new(),
@@ -601,6 +628,35 @@ impl Detail {
                 },
             ));
         }
+        if n.read_only == Some(true) && !m.loading && m.error.is_none() {
+            use ReadOnlyReason::*;
+            let message = match self.0.reasons.borrow().get(&n.id) {
+                Some(Unclean) => Some(self.0.text(
+                    "Writes may have been interrupted. Back up important files and check the volume offline.",
+                    "書き込みが中断された可能性があります。大切なファイルを退避し、別の環境でこの領域を検査してください。",
+                )),
+                Some(Errors) => Some(self.0.text(
+                    "The filesystem recorded errors. Back up important files before offline repair.",
+                    "ファイルシステムにエラーが記録されています。大切なファイルを退避してから、別の環境で修復してください。",
+                )),
+                Some(Recovery) => Some(self.0.text(
+                    "Filesystem recovery is pending. Check the volume offline before writing.",
+                    "ファイルシステムの復旧処理が残っています。書き込みを再開するには、別の環境で検査してください。",
+                )),
+                Some(Unsupported) => Some(self.0.text(
+                    "This filesystem uses features or states that mochiOS cannot safely modify.",
+                    "このファイルシステムの機能または状態には、mochiOSから安全に書き込めません。",
+                )),
+                Some(SyncUnavailable) => Some(self.0.text(
+                    "The drive could not confirm that writes are durable. Check the drive and its connection.",
+                    "機器が書き込みの完了を保証できません。ドライブと接続を確認してください。",
+                )),
+                Some(Policy) | None => None,
+            };
+            if let Some(message) = message {
+                stack = stack.child(Text::body(message));
+            }
+        }
         if let Some(start) = n.start_sector {
             stack = stack.child(info(self.0.text("First sector", "開始セクター"), start.to_string()));
         }
@@ -890,6 +946,34 @@ mod tests {
                 .any(|n| n.label.as_deref() == Some("Storage usage")
                     && n.role == AccessibilityRole::ProgressIndicator)
         );
+    }
+
+    #[test]
+    fn read_only_reason_follows_volume_and_refresh_state() {
+        use appcore::viewkit::draw_command::DrawCommand;
+        for (language, message) in [
+            (Language::English, "Writes may"),
+            (Language::Japanese, "書き込みが中断"),
+        ] {
+            let mut model = Model::sample();
+            model.nodes.iter_mut().find(|n| n.id == 41).unwrap().read_only = Some(true);
+            let view = DiskView::with_model(model, language);
+            view.core.reasons.borrow_mut().insert(41, ReadOnlyReason::Unclean);
+            view.core.reasons.borrow_mut().insert(21, ReadOnlyReason::Policy);
+            for theme in [&Theme::LIGHT, &Theme::DARK] {
+                for width in [480.0, 960.0] {
+                    for (id, loading, shown) in [(41, false, true), (21, false, false), (41, true, false)] {
+                        assert!(view.core.model.borrow_mut().select(id));
+                        view.core.model.borrow_mut().loading = loading;
+                        let (list, _) = paint(&view, width, theme);
+                        let visible = list.commands().iter().any(|draw| matches!(draw,
+                            DrawCommand::DrawText { command } if command.text.contains(message)
+                        ));
+                        assert_eq!(visible, shown, "{language:?} width={width} id={id} loading={loading}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
