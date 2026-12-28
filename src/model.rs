@@ -109,6 +109,16 @@ impl Model {
             );
         }
         self.detail_open &= old_selected.is_some() && old_selected == self.selected;
+        // A read-only System volume is normal. On the first inventory only,
+        // surface a read-only Data mount without stealing selection on refresh.
+        if was_empty
+            && let Some(id) = self.nodes.iter().find(|node| {
+                node.kind == Kind::Volume && node.mount.as_deref() == Some("/")
+                    && node.read_only == Some(true)
+            }).map(|node| node.id)
+        {
+            self.select(id);
+        }
         self.preview = false;
         self.loading = false;
         self.partial = snapshot.physical_inventory_unavailable;
@@ -426,6 +436,30 @@ mod tests {
                 .collect(),
         }
     }
+    #[test]
+    fn first_inventory_reveals_only_confirmed_read_only_data() {
+        for access in [None, Some(false), Some(true)] {
+            let mut model = Model::sample();
+            model.nodes.clear();
+            model.selected = None;
+            model.expanded.clear();
+            model.detail_open = false;
+            let mut inventory = snapshot();
+            inventory.entries.iter_mut().find(|e| e.id == 41).unwrap().read_only = access;
+            model.apply_snapshot(inventory.clone());
+            assert_eq!(model.detail_open, access == Some(true));
+            if access == Some(true) {
+                assert_eq!(model.selected, Some(41));
+                assert!(model.visible().contains(&(41, 2)));
+            } else {
+                assert_eq!(model.selected, Some(1));
+            }
+            assert!(model.select(11));
+            model.apply_snapshot(inventory);
+            assert_eq!(model.selected, Some(11));
+        }
+    }
+
     #[test]
     fn live_refresh_keeps_selection_and_failed_refresh_keeps_known_data() {
         let mut m = Model::sample();
