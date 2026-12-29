@@ -487,22 +487,22 @@ impl Detail {
             Some(Unclean) => (
                 self.0.text("Read-only · Check required", "読み取り専用 · 検査が必要です"),
                 Some(self.0.text(
-                    "Writes may have been interrupted. Copy important files to another drive, then check this volume from another system.",
-                    "書き込みが中断された可能性があります。大切なファイルを別のドライブにコピーしてから、別の環境でこの領域を検査してください。",
+                    "Writes may have been interrupted. Use another system to back up your files before checking this volume.",
+                    "書き込みが中断された可能性があります。別の環境でファイルをバックアップしてから、この領域を検査してください。",
                 )),
             ),
             Some(Errors) => (
                 self.0.text("Read-only · File system errors", "読み取り専用 · ファイルシステムにエラーがあります"),
                 Some(self.0.text(
-                    "Copy important files to another drive before repairing this volume from another system.",
-                    "読み出せるファイルを別のドライブにコピーしてから、別の環境でこの領域を修復してください。",
+                    "Use another system to back up readable files before repairing this volume.",
+                    "別の環境で読み出せるファイルをバックアップしてから、この領域を修復してください。",
                 )),
             ),
             Some(Recovery) => (
                 self.0.text("Read-only · Recovery pending", "読み取り専用 · 復旧が完了していません"),
                 Some(self.0.text(
-                    "Copy important files to another drive, then check this volume from another system.",
-                    "大切なファイルを別のドライブにコピーしてから、別の環境でこの領域を検査してください。",
+                    "Use another system to back up your files before checking this volume.",
+                    "別の環境でファイルをバックアップしてから、この領域を検査してください。",
                 )),
             ),
             Some(Unsupported) => (title, Some(self.0.text(
@@ -512,8 +512,8 @@ impl Detail {
             Some(SyncUnavailable) => (
                 self.0.text("Read-only · Storage I/O failure", "読み取り専用 · ディスクの読み書きに失敗しました"),
                 Some(self.0.text(
-                    "Save any unfinished work to another drive. Then check this drive and its connection.",
-                    "作業中のファイルは別のドライブに保存し、このドライブと接続を確認してください。",
+                    "Recent changes may not have been saved. Check the drive and its connection.",
+                    "直前の変更が保存されていない可能性があります。ドライブと接続を確認してください。",
                 )),
             ),
             None => (title, Some(self.0.text(
