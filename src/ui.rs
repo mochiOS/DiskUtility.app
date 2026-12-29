@@ -531,10 +531,16 @@ impl Detail {
         let Some(n) = m.selected.and_then(|id| m.node(id)) else {
             return ContentArea::pane(stack.child(Text::label(self.0.text("Select a disk or volume", "ディスクまたはボリュームを選択"))));
         };
+        let incomplete = n.kind == Kind::Disk && n.bytes == 0;
+        let subtitle = if incomplete {
+            self.0.text("Disk · Capacity unknown", "ディスク · 容量不明").to_owned()
+        } else {
+            format!("{} · {}", self.0.kind_label(n.kind), model::bytes(n.bytes))
+        };
         stack = stack
             .child(Text::styled(self.0.node_name(n), TextRole::TitleMedium))
             .child(
-                Text::caption(format!("{} · {}", self.0.kind_label(n.kind), model::bytes(n.bytes)))
+                Text::caption(subtitle)
                     .color(theme.colors.text_secondary),
             );
         let volume = n.kind == Kind::Volume;
@@ -569,14 +575,22 @@ impl Detail {
                     "パーティション情報を取得できないため、空き容量は不明です。",
                 )));
             } else {
-                stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
-                    PartitionMap {
-                        core: self.0.clone(),
-                        disk: n.id,
-                    }
-                    .layout()
-                    .height(theme.layout.settings_row_height),
-                );
+                if incomplete {
+                    stack = stack
+                        .child(Text::body(self.0.text(
+                            "Only mounted partitions are shown. Other areas, including boot partitions, may be present.",
+                            "マウント済みのパーティションだけを表示しています。起動用など、ほかの領域が存在する場合があります。",
+                        )));
+                } else {
+                    stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
+                        PartitionMap {
+                            core: self.0.clone(),
+                            disk: n.id,
+                        }
+                        .layout()
+                        .height(theme.layout.settings_row_height),
+                    );
+                }
                 let mut partitions = List::new();
                 for part in m.children(n.id) {
                     partitions = partitions.row(
@@ -674,7 +688,7 @@ impl Detail {
             }
             stack = stack.child(volumes);
         }
-        if !volume || n.capacity_from_partition_map {
+        if !incomplete && (!volume || n.capacity_from_partition_map) {
             stack = stack.child(info(
                 if n.capacity_from_partition_map {
                     self.0.text("GPT capacity", "GPT上の容量")
@@ -984,6 +998,30 @@ mod tests {
                 .any(|n| n.label.as_deref() == Some("Storage usage")
                     && n.role == AccessibilityRole::ProgressIndicator)
         );
+    }
+
+    #[test]
+    fn incomplete_disk_does_not_claim_a_complete_map() {
+        use appcore::viewkit::draw_command::DrawCommand;
+        let mut model = Model::sample();
+        model.preview = false;
+        model.partial = true;
+        let disk = model.nodes.iter_mut().find(|n| n.kind == Kind::Disk).unwrap();
+        disk.bytes = 0;
+        let id = disk.id;
+        assert!(model.select(id));
+        let view = DiskView::with_model(model, Language::English);
+        for theme in [&Theme::LIGHT, &Theme::DARK] {
+            for width in [480.0, 960.0] {
+                let (list, _) = paint(&view, width, theme);
+                let has = |text: &str| list.commands().iter().any(|draw| matches!(draw,
+                    DrawCommand::DrawText { command } if command.text.contains(text)
+                ));
+                assert!(has("Capacity unknown"));
+                assert!(has("Only mounted"));
+                assert!(!has("Partition layout"));
+            }
+        }
     }
 
     #[test]
