@@ -176,6 +176,31 @@ impl Model {
         append(self, None, 0, &mut result);
         result
     }
+    // A warning can belong to a different disk. The owner reports every
+    // extent, including outside-partition ranges, for a complete map.
+    pub fn has_partition_map(&self, disk: &Node) -> bool {
+        if disk.kind != Kind::Disk || disk.bytes == 0 {
+            return false;
+        }
+        let mut end = 0;
+        for child in self.children(disk.id) {
+            if !matches!(child.kind, Kind::Partition | Kind::Unallocated) || child.bytes == 0 {
+                return false;
+            }
+            if !self.preview {
+                let start = child.start_sector.and_then(|start| {
+                    start.checked_mul(u64::from(disk.sector_bytes.filter(|&s| s != 0)?))
+                });
+                if start != Some(end) {
+                    return false;
+                }
+            }
+            let Some(next) = end.checked_add(child.bytes) else { return false };
+            end = next;
+        }
+        end == disk.bytes
+    }
+
     pub fn disk_for(&self, mut id: Id) -> Option<&Node> {
         for _ in 0..self.nodes.len() {
             let n = self.node(id)?;
@@ -367,6 +392,21 @@ pub fn bytes(value: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_partial_disk_does_not_hide_a_complete_neighbor() {
+        let mut m = Model::sample();
+        m.preview = false;
+        m.partial = true;
+        for n in &mut m.nodes {
+            n.sector_bytes = Some(512);
+            n.start_sector = Some(0);
+        }
+        assert!(!m.has_partition_map(m.node(1).unwrap()));
+        assert!(m.has_partition_map(m.node(100).unwrap()));
+        m.nodes.iter_mut().find(|n| n.id == 110).unwrap().start_sector = Some(1);
+        assert!(!m.has_partition_map(m.node(100).unwrap()));
+    }
+
     #[test]
     fn disk_segments_cover_capacity_without_using_volume_free_space() {
         let m = Model::sample();

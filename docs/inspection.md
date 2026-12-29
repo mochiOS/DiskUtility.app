@@ -23,11 +23,13 @@ attached Handles and malformed requests. No new kernel API is added.
 
 The service reports mDriver disk capacity, GPT identities and partition extents,
 plus live ext4 accounting for its actual Data and System mounts. Physical
-inspection is bounded to 16 devices and 128 partitions per device. If the active
-legacy disk session prevents mDriver inspection, the service reads validated GPT
-metadata only on disks it already mounted. Those disk capacities are explicitly
-labelled **GPT capacity**; they are not presented as hardware inquiry results.
-GPT CRCs, ranges, overlap and identities are validated. Disk-space gaps are named
+inspection is bounded to 16 devices and 128 partitions per device. When enumeration
+is unavailable, the service keeps mounted partition ranges and asks the boot
+catalogue for the selected medium's size. A matching generation and a measured
+capacity covering every reported range are required. Delegated volume handles
+alone cannot establish disk capacity. A successful size query still leaves the
+partition list partial and grants no write access. Disk Utility shows the size
+but omits the partition map in this case. Disk-space gaps are named
 **Outside partitions** because they can include partition-table metadata and are
 not a claim of usable, writable space.
 

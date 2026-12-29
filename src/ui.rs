@@ -575,11 +575,11 @@ impl Detail {
                     "パーティション情報を取得できないため、空き容量は不明です。",
                 )));
             } else {
-                if incomplete {
+                if !m.has_partition_map(n) {
                     stack = stack
                         .child(Text::body(self.0.text(
-                            "Only mounted partitions are shown. Other areas, including boot partitions, may be present.",
-                            "マウント済みのパーティションだけを表示しています。起動用など、ほかの領域が存在する場合があります。",
+                            "Only confirmed partitions are shown. Other areas, including boot partitions, may be present.",
+                            "確認できたパーティションだけを表示しています。起動用など、ほかの領域が存在する場合があります。",
                         )));
                 } else {
                     stack = stack.child(Text::label(self.0.text("Partition layout", "パーティション構成"))).child(
@@ -1003,23 +1003,25 @@ mod tests {
     #[test]
     fn incomplete_disk_does_not_claim_a_complete_map() {
         use appcore::viewkit::draw_command::DrawCommand;
-        let mut model = Model::sample();
-        model.preview = false;
-        model.partial = true;
-        let disk = model.nodes.iter_mut().find(|n| n.kind == Kind::Disk).unwrap();
-        disk.bytes = 0;
-        let id = disk.id;
-        assert!(model.select(id));
-        let view = DiskView::with_model(model, Language::English);
-        for theme in [&Theme::LIGHT, &Theme::DARK] {
-            for width in [480.0, 960.0] {
-                let (list, _) = paint(&view, width, theme);
-                let has = |text: &str| list.commands().iter().any(|draw| matches!(draw,
-                    DrawCommand::DrawText { command } if command.text.contains(text)
-                ));
-                assert!(has("Capacity unknown"));
-                assert!(has("Only mounted"));
-                assert!(!has("Partition layout"));
+        for size in [0, 2 * 1024 * 1024 * 1024] {
+            let mut model = Model::sample();
+            model.preview = false;
+            model.partial = true;
+            let disk = model.nodes.iter_mut().find(|n| n.kind == Kind::Disk).unwrap();
+            disk.bytes = size;
+            let id = disk.id;
+            assert!(model.select(id));
+            let view = DiskView::with_model(model, Language::English);
+            for theme in [&Theme::LIGHT, &Theme::DARK] {
+                for width in [480.0, 960.0] {
+                    let (list, _) = paint(&view, width, theme);
+                    let has = |text: &str| list.commands().iter().any(|draw| matches!(draw,
+                        DrawCommand::DrawText { command } if command.text.contains(text)
+                    ));
+                    assert_eq!(has("Capacity unknown"), size == 0);
+                    assert!(has("Only confirmed"));
+                    assert!(!has("Partition layout"));
+                }
             }
         }
     }
